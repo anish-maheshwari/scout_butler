@@ -1,0 +1,7 @@
+class: NotificationLog
+table: notification_log
+fields:
+  checkResult: CheckResult?, relation
+  sentTo: String
+  timestamp: DateTime
+  channel: String

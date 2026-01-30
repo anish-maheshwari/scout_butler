@@ -1,0 +1,9 @@
+enum: ConditionType
+values:
+  - status200
+  - textExists
+  - selectorExists
+  - textNotExists
+  - priceLessThan
+  - priceGreaterThan
+  - sizeEquals

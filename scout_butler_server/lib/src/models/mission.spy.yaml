@@ -1,0 +1,13 @@
+class: Mission
+table: mission
+fields:
+  name: String
+  description: String?
+  url: String
+  imageUri: String?
+  lastPrice: double?
+  lastSize: String?
+  frequency: int
+  isActive: bool
+  userInfoId: int
+  conditions: List<Condition>?, relation

@@ -1,0 +1,7 @@
+class: Condition
+table: condition
+fields:
+  description: String
+  type: ConditionType
+  param: String
+  mission: Mission?, relation

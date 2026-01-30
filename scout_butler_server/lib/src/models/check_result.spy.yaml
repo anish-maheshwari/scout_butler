@@ -1,0 +1,8 @@
+class: CheckResult
+table: check_result
+fields:
+  mission: Mission?, relation
+  timestamp: DateTime
+  success: bool
+  message: String
+  data: String?
