@@ -25,12 +25,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _loadMissions() async {
     try {
       final missions = await client.butler.getMissions();
-      setState(() {
+      if (mounted) setState(() {
         _missions = missions;
         _isLoading = false;
       });
     } catch (e) {
       if (mounted) {
+        setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Error loading missions: $e')),
         );
@@ -40,7 +41,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _listenToUpdates() {
     client.butler.stream.listen((message) {
-      if (message is Mission) {
+      if (message is Mission && mounted) {
         setState(() {
           final index = _missions.indexWhere((m) => m.id == message.id);
           if (index != -1) {
@@ -49,18 +50,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
             _missions.add(message);
           }
         });
-        
-        // Show a subtle toast for updates
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFF6366F1),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-            content: Text('Update: ${message.name} changed!'),
-          ),
-        );
+        // Server only sends stream when condition is met
+        _showConditionMetDialog(message);
       }
     });
+  }
+
+  void _showConditionMetDialog(Mission mission) {
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        backgroundColor: const Color(0xFF1E293B),
+        title: Row(
+          children: [
+            Icon(Icons.celebration_rounded, color: Colors.amber.shade400, size: 32),
+            const SizedBox(width: 12),
+            const Text('Price alert!', style: TextStyle(color: Colors.white)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(mission.name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: Colors.white)),
+            const SizedBox(height: 12),
+            if (mission.lastPrice != null)
+              Text('Current price: ₹${mission.lastPrice!.toStringAsFixed(0)}', style: TextStyle(color: Colors.greenAccent, fontSize: 16)),
+            const SizedBox(height: 8),
+            Text('Your condition was met. Check the product page.', style: TextStyle(color: Colors.white.withOpacity(0.8))),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Dismiss')),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _loadMissions();
+            },
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF6366F1)),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -98,17 +132,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildEmptyState() {
-     return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.shopping_bag_outlined, size: 80, color: Colors.white.withOpacity(0.2)),
-          const SizedBox(height: 16),
-          Text(
-            'No products tracked yet.',
-            style: TextStyle(color: Colors.white.withOpacity(0.5), fontSize: 18),
-          ),
-        ],
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.track_changes_rounded, size: 80, color: Colors.white.withOpacity(0.25)),
+            const SizedBox(height: 24),
+            Text(
+              'No products tracked yet',
+              style: TextStyle(color: Colors.white.withOpacity(0.6), fontSize: 20, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Tap "Track Product" to add a URL and get alerts when the price hits your target.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white.withOpacity(0.4), fontSize: 14),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -147,6 +190,8 @@ class ProductCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       clipBehavior: Clip.antiAlias,
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -251,12 +296,32 @@ class ProductCard extends StatelessWidget {
                       ),
                   ],
                 ),
+                if (_targetPriceText(mission) != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _targetPriceText(mission)!,
+                    style: TextStyle(color: Colors.amber.shade300, fontSize: 12),
+                  ),
+                ],
               ],
             ),
           ),
         ],
       ),
     ).animate().fadeIn().scale(duration: 400.ms);
+  }
+
+  static String? _targetPriceText(Mission mission) {
+    if (mission.conditions == null || mission.conditions!.isEmpty) return null;
+    for (var c in mission.conditions!) {
+      if (c.type == ConditionType.priceLessThan && c.param.isNotEmpty) {
+        return 'Alert below: ₹${c.param}';
+      }
+      if (c.type == ConditionType.priceGreaterThan && c.param.isNotEmpty) {
+        return 'Alert above: ₹${c.param}';
+      }
+    }
+    return null;
   }
 }
 
@@ -311,7 +376,7 @@ class _AddProductSheetState extends State<AddProductSheet> {
           TextField(
             controller: _urlController,
             decoration: InputDecoration(
-              hintText: 'Flipkart/Amazon URL',
+              hintText: 'Product URL (Vijay Sales, Flipkart, Amazon…)',
               filled: true,
               fillColor: Colors.black.withOpacity(0.2),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(15), borderSide: BorderSide.none),
@@ -350,27 +415,46 @@ class _AddProductSheetState extends State<AddProductSheet> {
   }
 
   Future<void> _save() async {
-    if (_urlController.text.isEmpty || _nameController.text.isEmpty) return;
-    
+    final url = _urlController.text.trim();
+    final name = _nameController.text.trim();
+    if (url.isEmpty || name.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please enter name and URL')),
+        );
+      }
+      return;
+    }
+
     setState(() => _isSaving = true);
     try {
       final mission = Mission(
-        name: _nameController.text,
-        url: _urlController.text,
-        frequency: 10,
+        name: name,
+        url: url,
+        frequency: 1,
         isActive: true,
         userInfoId: 0,
-        conditions: _priceController.text.isNotEmpty 
-          ? [Condition(description: 'Price drop', type: ConditionType.priceLessThan, param: _priceController.text, missionId: 0)]
-          : [],
+        conditions: _priceController.text.trim().isNotEmpty
+            ? [
+                Condition(
+                  description: 'Price drop',
+                  type: ConditionType.priceLessThan,
+                  param: _priceController.text.trim(),
+                  missionId: 0,
+                )
+              ]
+            : [],
       );
       await client.butler.saveMission(mission);
       if (mounted) Navigator.pop(context);
     } catch (e) {
       setState(() => _isSaving = false);
       if (mounted) {
-         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not add product: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
         );
       }
     }

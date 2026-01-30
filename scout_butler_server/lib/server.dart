@@ -53,7 +53,7 @@ void run(List<String> args) async {
   // Schedule the first periodic check (e.g., after 1 minute)
   final session = await pod.createSession();
   try {
-    await pod.futureCallWithDelay('missionCheck', null, const Duration(minutes: 1));
+    await pod.futureCallWithDelay('missionCheck', null, const Duration(minutes: 1)); // Re-schedule every minute
   } finally {
     await session.close();
   }

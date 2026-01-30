@@ -20,11 +20,11 @@ class MissionCheckFutureCall extends FutureCall {
         await _checkSingleMission(session, mission.id!);
       }
 
-      // Schedule next periodic check in 10 minutes
+      // Schedule next periodic check in 1 minute
       await session.serverpod.futureCallWithDelay(
         'missionCheck',
         null,
-        const Duration(minutes: 10),
+        const Duration(minutes: 1),
       );
     }
   }
@@ -48,16 +48,12 @@ class MissionCheckFutureCall extends FutureCall {
     // Save result
     await CheckResult.db.insertRow(session, result);
 
-    // Notify user via Stream if conditions met or metadata changed significantly
-    // (Actual streaming implementation will be in Endpoint, but we can trigger it here)
-    session.messages.postMessage(
-      'user_${mission.userInfoId}',
-      mission, // Send the updated mission to the user's stream
-    );
-
+    // Notify user via Stream only when condition is met (so app can show popup)
     if (result.success && mission.conditions != null && mission.conditions!.isNotEmpty) {
-       // Alert logic here (e.g., push notification placeholder)
-       print('CONDITION MET for Mission ${mission.name}: ${result.message}');
+      session.messages.postMessage(
+        'user_${mission.userInfoId}',
+        mission,
+      );
     }
   }
 }

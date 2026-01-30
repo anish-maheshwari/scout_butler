@@ -96,20 +96,60 @@ class Scraper {
                       document.querySelector('meta[name="twitter:image"]')?.attributes['content'] ??
                       document.querySelector('link[rel="image_src"]')?.attributes['href'];
 
-    // 2. Extract Price (Common patterns)
+    // 2. Extract Price (multiple site patterns)
     String? priceText = document.querySelector('meta[property="og:price:amount"]')?.attributes['content'] ??
                         document.querySelector('.a-price-whole')?.text ?? // Amazon
-                        document.querySelector('._30jeq3')?.text; // Flipkart (common class)
+                        document.querySelector('._30jeq3')?.text ?? // Flipkart
+                        _extractVijaySalesPrice(document) ?? // Vijay Sales (VSP ₹82900, vsprice, offerprice)
+                        _extractPriceFromBody(document);   // Fallback: first ₹ number in body
     
     if (priceText != null) {
-      // Clean up price string (remove currency symbols, commas)
       final numericPart = priceText.replaceAll(RegExp(r'[^0-9.]'), '');
       mission.lastPrice = double.tryParse(numericPart);
     }
 
     // 3. Extract Size (Very site-specific, basic attempt)
     mission.lastSize = document.querySelector('.size-selection-value')?.text ?? 
-                       document.querySelector('._1q87_H')?.text; // Flipkart size
+                       document.querySelector('._1q87_H')?.text ?? // Flipkart size
+                       document.querySelector('[class*="size"]')?.text;
+  }
+
+  /// Vijay Sales: look for vsprice, offerprice, VSP/MRP price text
+  static String? _extractVijaySalesPrice(Document document) {
+    // Selectors that often wrap price on Vijay Sales
+    final selectors = [
+      '[class*="vsprice"]',
+      '[class*="offerprice"]',
+      '[class*="vs-price"]',
+      '.offerprice__logo',
+      '[class*="MRP"]',
+    ];
+    for (final sel in selectors) {
+      final el = document.querySelector(sel);
+      if (el != null) {
+        final text = el.text?.trim();
+        if (text != null && text.isNotEmpty) {
+          final match = RegExp(r'₹?\s*([0-9,]+(?:\.[0-9]+)?)').firstMatch(text);
+          if (match != null) return match.group(1);
+        }
+      }
+    }
+    return null;
+  }
+
+  /// Fallback: find first price-like number (₹ 82900 or 82900) in main content
+  static String? _extractPriceFromBody(Document document) {
+    final body = document.body?.innerHtml ?? '';
+    // Match ₹ followed by digits (with optional commas)
+    final match = RegExp(r'₹\s*([0-9,]+(?:\.[0-9]+)?)').firstMatch(body);
+    if (match != null) return match.group(1);
+    // Match common price class patterns
+    final priceEl = document.querySelector('[class*="price"]');
+    if (priceEl != null) {
+      final m = RegExp(r'([0-9,]+(?:\.[0-9]+)?)').firstMatch(priceEl.text ?? '');
+      if (m != null) return m.group(1);
+    }
+    return null;
   }
 
   static CheckResult _createResult(Mission mission, bool success, String message) {

@@ -5,37 +5,37 @@ import '../logic/scraper.dart';
 
 class ButlerEndpoint extends Endpoint {
   
+  /// Returns a stable integer user id for the current session.
+  /// Works with both legacy UserInfo (int id) and IDP auth (UUID → synthetic id).
   Future<int?> _getAuthId(Session session) async {
     final authInfo = session.authenticated;
-    if (authInfo == null) {
-      print('[AUTH DEBUG] No authenticated info in session');
-      return null;
-    }
-    
-    print('[AUTH DEBUG] Authenticated Identifier: ${authInfo.userIdentifier}');
+    if (authInfo == null) return null;
 
-    // Try parsing as int first (legacy/standard)
-    final id = int.tryParse(authInfo.userIdentifier);
-    if (id != null) {
-      print('[AUTH DEBUG] Identifier is an Int: $id');
-      return id;
-    }
+    final identifier = authInfo.userIdentifier;
 
-    // Otherwise lookup by identifier (IDP/Modern)
-    final userInfo = await Users.findUserByIdentifier(session, authInfo.userIdentifier);
-    if (userInfo != null) {
-      print('[AUTH DEBUG] Found UserInfo via identifier: ${userInfo.id}');
-      return userInfo.id;
+    // Legacy: identifier is already an int (e.g. from serverpod_auth UserInfo id)
+    final id = int.tryParse(identifier);
+    if (id != null) return id;
+
+    // Look up UserInfo by identifier (some setups create UserInfo for IDP users)
+    try {
+      final userInfo = await Users.findUserByIdentifier(session, identifier);
+      if (userInfo != null) return userInfo.id;
+    } catch (_) {
+      // findUserByIdentifier may throw if identifier format doesn't match
     }
 
-    // FALLBACK: List all users to see what's in the DB
-    print('[AUTH DEBUG] UserInfo NOT FOUND for identifier. Listing all users...');
-    final allUsers = await UserInfo.db.find(session);
-    for (var u in allUsers) {
-      print('[AUTH DEBUG] DB User: id=${u.id}, identifier=${u.userIdentifier}, email=${u.email}');
-    }
+    // IDP-only: no UserInfo row (e.g. email sign-in with auth_core only).
+    // Use a stable synthetic id from the UUID so missions still belong to this user.
+    return _syntheticUserId(identifier);
+  }
 
-    return null;
+  /// Stable positive int from a string identifier (e.g. UUID). Same string → same int.
+  static int _syntheticUserId(String identifier) {
+    int hash = identifier.hashCode;
+    if (hash < 0) hash = -hash;
+    if (hash == 0) hash = 1;
+    return hash % 0x7FFFFFFF;
   }
 
   // Create or Update Mission
@@ -51,7 +51,7 @@ class ButlerEndpoint extends Endpoint {
        mission = await Mission.db.insertRow(session, mission);
     }
 
-    // Save conditions if any
+    // Save conditions if any (mission.id is now set)
     if (mission.conditions != null && mission.conditions!.isNotEmpty) {
       for (var condition in mission.conditions!) {
         condition.missionId = mission.id!;
@@ -63,13 +63,26 @@ class ButlerEndpoint extends Endpoint {
       }
     }
 
-    // Perform scrape to get metadata
-    final result = await Scraper.checkMission(mission);
-    
-    // Save the scan result
-    await CheckResult.db.insertRow(session, result);
+    // Perform scrape to get metadata (don't fail the whole save if scrape fails)
+    CheckResult result;
+    try {
+      result = await Scraper.checkMission(mission);
+    } catch (e, st) {
+      session.log('Scraper failed for mission ${mission.id}: $e');
+      session.log('Stack: $st');
+      result = CheckResult(
+        missionId: mission.id!,
+        timestamp: DateTime.now(),
+        success: false,
+        message: 'Could not fetch page: $e',
+      );
+    }
 
-    // Update mission metadata in DB
+    if (mission.id != null && mission.id! > 0) {
+      await CheckResult.db.insertRow(session, result);
+    }
+
+    // Update mission metadata in DB (imageUri, lastPrice, lastSize from scraper)
     await Mission.db.updateRow(session, mission);
 
     return mission;
